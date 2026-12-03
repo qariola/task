@@ -168,6 +168,9 @@
   #ctxMenu button { display: block; width: 100%; text-align: left; padding: 9px 14px; text-transform: uppercase; font-size: 13px; }
   #ctxMenu button:hover { background: var(--aqua-faint); }
   #ctxMenu button.danger { color: var(--danger); }
+  .tab.tab-dragging { opacity: 0.4; }
+  .tab.ins-before { box-shadow: inset 0 3px 0 var(--aqua); }
+  .tab.ins-after { box-shadow: inset 0 -3px 0 var(--aqua); }
 
   dialog {
     background: #02101a; color: var(--aqua); border: 1px solid var(--aqua); border-radius: 6px;
@@ -231,6 +234,8 @@
 </div>
 
 <div id="ctxMenu">
+  <button data-act="up">↑ Move up</button>
+  <button data-act="down">↓ Move down</button>
   <button data-act="rename">Rename</button>
   <button data-act="delete" class="danger">Delete</button>
 </div>
@@ -428,7 +433,7 @@
         'data-tab': tab.id,
         onclick: () => { current = tab.id; render(); },
       }, tab.name, n ? el('span', { class: 'count' }, String(n)) : null);
-      if (!tab.fixed) attachContextMenu(b, tab.id);
+      if (!tab.fixed) { attachContextMenu(b, tab.id); attachTabDrag(b, tab.id); }
       sb.append(b);
     }
     sb.append(el('button', { class: 'tab add', onclick: addTab }, '+ Add tab'));
@@ -592,6 +597,53 @@
     commit();
   }
 
+  // ======================= Tab ordering =======================
+  // Focus stays pinned at the top; every other tab can be moved.
+  function placeTab(tabId, newIndexAmongMovable) {
+    const fixed = data.tabs.filter(t => t.fixed), movable = data.tabs.filter(t => !t.fixed);
+    const i = movable.findIndex(t => t.id === tabId); if (i < 0) return;
+    const [t] = movable.splice(i, 1);
+    movable.splice(Math.max(0, Math.min(newIndexAmongMovable, movable.length)), 0, t);
+    const before = data.tabs.map(x => x.id).join();
+    data.tabs = [...fixed, ...movable];
+    if (data.tabs.map(x => x.id).join() !== before) commit();
+  }
+  function moveTabBy(tabId, delta) {
+    const i = data.tabs.filter(t => !t.fixed).findIndex(t => t.id === tabId);
+    placeTab(tabId, i + delta);
+  }
+  // PC: drag a tab with the mouse. (Phone: long-press → Move up / Move down.)
+  function attachTabDrag(node, tabId) {
+    node.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      const sx = e.clientX, sy = e.clientY; let dragging = false, target = null;
+      const clearMarks = () => document.querySelectorAll('.tab.ins-before, .tab.ins-after').forEach(n => n.classList.remove('ins-before', 'ins-after'));
+      const move = (ev) => {
+        if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+        if (!dragging) { dragging = true; node.classList.add('tab-dragging'); try { node.setPointerCapture(e.pointerId); } catch {} }
+        clearMarks();
+        const others = [...document.querySelectorAll('#sidebar .tab[data-tab]:not(.focus-tab)')];
+        target = others.length;
+        for (let k = 0; k < others.length; k++) {
+          const r = others[k].getBoundingClientRect();
+          if (ev.clientY < r.top + r.height / 2) { target = k; others[k].classList.add('ins-before'); break; }
+        }
+        if (target === others.length && others.length) others[others.length - 1].classList.add('ins-after');
+      };
+      const up = () => {
+        document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up);
+        clearMarks(); node.classList.remove('tab-dragging');
+        if (!dragging) return;
+        // swallow the click that follows the drag
+        node.addEventListener('click', (ce) => { ce.stopImmediatePropagation(); ce.preventDefault(); }, { capture: true, once: true });
+        const movable = data.tabs.filter(t => !t.fixed);
+        const from = movable.findIndex(t => t.id === tabId);
+        placeTab(tabId, target > from ? target - 1 : target);
+      };
+      document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+    });
+  }
+
   // ======================= Context menu (right-click / long-press) =======================
   let ctxTab = null;
   function attachContextMenu(node, tabId) {
@@ -610,6 +662,13 @@
   }
   function openCtx(x, y, tabId) {
     ctxTab = tabId;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      const tr = document.querySelector(`.tab[data-tab="${tabId}"]`)?.getBoundingClientRect();
+      x = tr ? tr.right - 10 : 20; y = tr ? tr.top : 60;
+    }
+    const movable = data.tabs.filter(t => !t.fixed), i = movable.findIndex(t => t.id === tabId);
+    $('#ctxMenu [data-act=up]').style.display = i > 0 ? '' : 'none';
+    $('#ctxMenu [data-act=down]').style.display = i >= 0 && i < movable.length - 1 ? '' : 'none';
     const m = $('#ctxMenu'); m.style.display = 'block';
     const r = m.getBoundingClientRect();
     m.style.left = Math.min(x, innerWidth - r.width - 6) + 'px';
@@ -618,6 +677,8 @@
   function closeCtx() { $('#ctxMenu').style.display = 'none'; ctxTab = null; }
   $('#ctxMenu').addEventListener('click', (e) => {
     const act = e.target.dataset.act; const id = ctxTab; closeCtx();
+    if (act === 'up') moveTabBy(id, -1);
+    if (act === 'down') moveTabBy(id, 1);
     if (act === 'rename') renameTab(id);
     if (act === 'delete') deleteTab(id);
   });

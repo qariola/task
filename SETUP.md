@@ -65,6 +65,7 @@ Only the app's code is public. Your tasks are stored in your Drive, not on GitHu
 |---|---|
 | Focus tab with tasks from other tabs, movable | Tab 1, can't be deleted. Tasks show which tab they came from, and **↩ Back** returns them there. |
 | Tabs 2–3 user-defined, right-click to edit/delete | Right-click on the PC, **long-press** on the phone → Rename / Delete |
+| Arrange tabs yourself | PC: drag a tab up or down the list. Phone: long-press a tab → **Move up / Move down**. Focus stays pinned at the top. The order syncs to your other device. |
 | Add new tab | **+ Add tab** at the bottom of the tab list |
 | Button top-left to add a Task box | **+ Task**. New tasks appear at the top. |
 | Task holds 200 characters, note or journal | Multi-line box with a 200-character limit and a counter |
