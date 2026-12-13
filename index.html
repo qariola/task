@@ -158,15 +158,19 @@
     border-radius: 3px; font-size: 18px; line-height: 22px; text-align: center; padding: 0;
   }
   .add-step:hover { background: var(--aqua-faint); }
+  .step .handle { flex: 0 0 18px; font-size: 15px; padding-top: 0; }
+  .step.dragging { position: fixed; z-index: 1000; pointer-events: none; opacity: 0.9; margin: 0;
+    background: var(--panel); border-radius: 4px; box-shadow: 0 0 14px rgba(60,184,245,0.5); }
+  .step-ph { border: 1px dashed var(--aqua); border-radius: 4px; margin: 3px 0; }
   .collapsed-note { margin: 4px 0 0 40px; font-size: 12px; opacity: 0.6; text-transform: uppercase; }
 
   /* ---------- Context menu & dialogs ---------- */
-  #ctxMenu {
+  #ctxMenu, #stepMenu {
     position: fixed; z-index: 2000; display: none; min-width: 140px;
     background: #02101a; border: 1px solid var(--aqua); border-radius: 4px; padding: 4px 0;
   }
-  #ctxMenu button { display: block; width: 100%; text-align: left; padding: 9px 14px; text-transform: uppercase; font-size: 13px; }
-  #ctxMenu button:hover { background: var(--aqua-faint); }
+  #ctxMenu button, #stepMenu button { display: block; width: 100%; text-align: left; padding: 9px 14px; text-transform: uppercase; font-size: 13px; }
+  #ctxMenu button:hover, #stepMenu button:hover { background: var(--aqua-faint); }
   #ctxMenu button.danger { color: var(--danger); }
   .tab.tab-dragging { opacity: 0.4; }
   .tab.ins-before { box-shadow: inset 0 3px 0 var(--aqua); }
@@ -238,6 +242,13 @@
   <button data-act="down">↓ Move down</button>
   <button data-act="rename">Rename</button>
   <button data-act="delete" class="danger">Delete</button>
+</div>
+
+<div id="stepMenu">
+  <button data-act="top">⤒ Move to top</button>
+  <button data-act="up">↑ Move up</button>
+  <button data-act="down">↓ Move down</button>
+  <button data-act="bottom">⤓ Move to bottom</button>
 </div>
 
 <dialog id="nameDlg">
@@ -512,10 +523,13 @@
           class: 'check' + (step.done ? ' on' : ''), title: step.done ? 'Mark not done' : 'Mark done',
           onclick: () => { step.done = !step.done; commit(); },
         }, step.done ? '✓' : '');
-        steps.append(el('div', { class: 'step' + (step.done ? ' done' : '') }, sc, inp,
+        const sh = el('div', { class: 'handle', title: 'Drag to reorder · tap for Move up / down' }, '⠿');
+        const row = el('div', { class: 'step' + (step.done ? ' done' : ''), 'data-step': step.id }, sh, sc, inp,
           el('button', { class: 'icon-btn del', title: 'Delete step', onclick: () => {
             task.steps = task.steps.filter(s => s.id !== step.id); commit();
-          } }, '✕')));
+          } }, '✕'));
+        attachStepDrag(sh, row, steps, task.id, step.id);
+        steps.append(row);
       }
       card.append(steps);
     }
@@ -561,6 +575,13 @@
     const list = tasksOf(current);
     const i = list.findIndex(t => t.id === taskId); if (i < 0) return;
     const [t] = list.splice(i, 1); list.splice(newIndex, 0, t); commit();
+  }
+  function placeStep(taskId, stepId, newIndex) {
+    const f = findTask(taskId); if (!f) return;
+    const list = f.task.steps, i = list.findIndex(s => s.id === stepId); if (i < 0) return;
+    newIndex = Math.max(0, Math.min(newIndex, list.length - 1));
+    if (newIndex === i) return;
+    const [s] = list.splice(i, 1); list.splice(newIndex, 0, s); commit();
   }
   async function addTab() {
     const name = await nameBox('New tab', '');
@@ -740,6 +761,79 @@
       handle.addEventListener('pointercancel', up);
     });
   }
+
+  // ======================= Steps: drag (mouse + touch) & tap menu =======================
+  // Drag the ⠿ on a step to reorder it within its task. A tap (no drag) opens Move up / down.
+  function attachStepDrag(handle, row, container, taskId, stepId) {
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const sx = e.clientX, sy = e.clientY;
+      let dragging = false, ph = null, offX = 0, offY = 0;
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+      const start = () => {
+        dragging = true;
+        const r = row.getBoundingClientRect();
+        offX = sx - r.left; offY = sy - r.top;
+        ph = el('div', { class: 'step-ph' }); ph.style.height = r.height + 'px';
+        row.after(ph);
+        row.classList.add('dragging');
+        row.style.width = r.width + 'px'; row.style.left = r.left + 'px'; row.style.top = r.top + 'px';
+      };
+      const move = (ev) => {
+        if (!dragging) { if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return; start(); }
+        row.style.left = (ev.clientX - offX) + 'px';
+        row.style.top = (ev.clientY - offY) + 'px';
+        const sibs = [...container.querySelectorAll('.step:not(.dragging)')];
+        let placed = false;
+        for (const s of sibs) {
+          const r = s.getBoundingClientRect();
+          if (ev.clientY < r.top + r.height / 2) { s.before(ph); placed = true; break; }
+        }
+        if (!placed && sibs.length) sibs[sibs.length - 1].after(ph);
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.removeEventListener('pointercancel', up);
+        if (!dragging) { openStepMenu(handle, taskId, stepId); return; }
+        const order = [...container.children].filter(n => n === ph || (n.classList.contains('step') && !n.classList.contains('dragging')));
+        const newIndex = order.indexOf(ph);
+        ph.remove(); row.classList.remove('dragging'); row.removeAttribute('style');
+        placeStep(taskId, stepId, newIndex);
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+    });
+    handle.addEventListener('contextmenu', (e) => { e.preventDefault(); openStepMenu(handle, taskId, stepId); });
+  }
+  let ctxStep = null;
+  function openStepMenu(anchor, taskId, stepId) {
+    const f = findTask(taskId); if (!f) return;
+    const list = f.task.steps, i = list.findIndex(s => s.id === stepId);
+    if (i < 0 || list.length < 2) { toast('Only one step'); return; }
+    ctxStep = { taskId, stepId };
+    const m = $('#stepMenu');
+    m.querySelector('[data-act=top]').style.display = i > 1 ? '' : 'none';
+    m.querySelector('[data-act=up]').style.display = i > 0 ? '' : 'none';
+    m.querySelector('[data-act=down]').style.display = i < list.length - 1 ? '' : 'none';
+    m.querySelector('[data-act=bottom]').style.display = i < list.length - 2 ? '' : 'none';
+    m.style.display = 'block';
+    const a = anchor.getBoundingClientRect(), r = m.getBoundingClientRect();
+    m.style.left = Math.max(6, Math.min(a.right + 4, innerWidth - r.width - 6)) + 'px';
+    m.style.top = Math.max(6, Math.min(a.top, innerHeight - r.height - 6)) + 'px';
+  }
+  function closeStepMenu() { $('#stepMenu').style.display = 'none'; ctxStep = null; }
+  $('#stepMenu').addEventListener('click', (e) => {
+    const act = e.target.closest('button')?.dataset.act; const c = ctxStep; closeStepMenu();
+    if (!c || !act) return;
+    const f = findTask(c.taskId); if (!f) return;
+    const i = f.task.steps.findIndex(s => s.id === c.stepId);
+    const to = { top: 0, up: i - 1, down: i + 1, bottom: f.task.steps.length - 1 }[act];
+    placeStep(c.taskId, c.stepId, to);
+  });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#stepMenu')) closeStepMenu(); });
 
   // ======================= Dialogs =======================
   function nameBox(title, value) {
